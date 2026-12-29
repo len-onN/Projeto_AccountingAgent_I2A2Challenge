@@ -1,5 +1,7 @@
 # AccountingAgent 0.4
 
+> **Patch `v0.4.1` (`hotfix/amount-grounding`):** adiciona *guardrail* determinístico de *grounding* monetário BRL (`R$`) em `Decimal`, cruzando o valor único explícito da operação original com os totais propostos em `registrar_lancamento` e no gate final (sem expor o texto ao LLM e sem bloquear operações com 0 ou múltiplos `R$`, que emitem aviso `[VALIDATION]`).
+
 Agente contábil CLI desenvolvido em Python + LangChain para o **Ciclo 1 (Planning e Execução)** do curso *Engenharia de Agentes em Produção* (I2A2 Brasil).
 
 O agente recebe uma operação contábil em texto livre, gera explicitamente um plano estruturado antes de agir, executa esse plano via *function calling* em um *agent loop* resiliente e entrega um lançamento contábil em **partidas dobradas** validado por **código determinístico** (`Decimal`).
@@ -80,10 +82,18 @@ Projeto_AccountingAgent_I2A2Challenge/
         │   ├── operacao_b.log
         │   ├── operacao_c.log
         │   └── evidencia_retry_transitorio.log
-        └── lmstudio/
-            ├── operacao_a.log
-            ├── operacao_b.log
-            └── operacao_c.log
+        ├── lmstudio/
+        │   ├── operacao_a.log
+        │   ├── operacao_b.log
+        │   └── operacao_c.log
+        └── v0.4.1/
+            ├── google/
+            │   └── operacao_a.log
+            └── lmstudio/
+                ├── operacao_a.log
+                ├── operacao_b.log
+                ├── operacao_c.log
+                └── aviso_multiplos_valores.log
 ```
 
 ---
@@ -160,7 +170,7 @@ TOOL_RETRY_BASE_DELAY=0.2
 .\.venv\Scripts\pytest -v
 ```
 
-Suíte atual: **55 testes unitários e de integração offline** cobrindo validador contábil, ferramentas, executor seguro, sanitização multi-modelo, planner, fallback JSON, loop resiliente e CLI.
+Suíte atual: **79 testes unitários e de integração offline** cobrindo validador contábil (incluindo *grounding* monetário BRL), ferramentas, executor seguro, sanitização multi-modelo, planner, fallback JSON, loop resiliente e CLI.
 
 ### 2. Google AI Studio (`--provider google`)
 
@@ -205,7 +215,7 @@ Injeta 1 `ErroTransitorio` simulado na primeira chamada a `consultar_plano_de_co
 
 - **Relatório oficial da entrega:** [docs/relatorio_v0.4.md](docs/relatorio_v0.4.md)
 - **Especificação técnica consolidada:** [docs/SPEC_v0.4.md](docs/SPEC_v0.4.md)
-- **Logs reais de execução:** [docs/logs/google/](docs/logs/google/) e [docs/logs/lmstudio/](docs/logs/lmstudio/)
+- **Logs reais de execução:** [docs/logs/google/](docs/logs/google/), [docs/logs/lmstudio/](docs/logs/lmstudio/) e [docs/logs/v0.4.1/](docs/logs/v0.4.1/)
 
 ---
 

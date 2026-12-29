@@ -1,4 +1,4 @@
-"""Interface de linha de comando do AccountingAgent 0.4."""
+"""Interface de linha de comando do AccountingAgent 0.4.1."""
 
 from __future__ import annotations
 
@@ -72,7 +72,7 @@ def formatar_relatorio_execucao(
 ) -> str:
     """Formata um log limpo e autoexplicativo pronto para anexar ao relatório."""
     modelo = _nome_modelo_ativo(settings)
-    titulo = f"RELATÓRIO DE EXECUÇÃO — AccountingAgent 0.4"
+    titulo = "RELATÓRIO DE EXECUÇÃO — AccountingAgent 0.4.1"
     if rotulo:
         titulo += f" ({rotulo})"
 
@@ -153,7 +153,7 @@ def _construir_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="accounting_agent",
         description=(
-            "AccountingAgent 0.4 — Planejamento, function calling e validação "
+            "AccountingAgent 0.4.1 — Planejamento, function calling e validação "
             "determinística em partidas dobradas."
         ),
     )

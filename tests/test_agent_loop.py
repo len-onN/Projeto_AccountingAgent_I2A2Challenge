@@ -619,3 +619,82 @@ def test_cli_salva_log_unico_e_diretorio_em_utf8(
     assert "(Caso A)" in texto_cons
     assert "(Caso B)" in texto_cons
     assert "(Caso C)" in texto_cons
+
+
+def test_autocorrecao_com_replan_apos_valor_divergente_do_texto() -> None:
+    modelo = ModeloSimulado(
+        respostas=[
+            _call_consulta("c1"),
+            _call_registro("c2", valor_debito=250.0, valor_credito=250.0),
+            _call_registro("c3", valor_debito=2500.0, valor_credito=2500.0),
+            AIMessage(content="Valor corrigido e registrado: R$ 2.500,00."),
+        ]
+    )
+    agent = AccountingAgent(llm=modelo, settings=_settings_teste())
+    resultado = agent.executar(cli_module.CASOS_DESAFIO["A"])
+
+    assert resultado.status == "concluido"
+    assert resultado.motivo_parada == "lancamento_registrado_e_validado"
+    assert resultado.iteracoes == 4
+    assert resultado.lancamento is not None
+    assert resultado.lancamento.total_debitos == Decimal("2500.0")
+    assert resultado.lancamento.total_creditos == Decimal("2500.0")
+    assert any(e.fase == "REPLAN" for e in resultado.logs)
+    assert any(
+        "ERRO:" in e.mensagem and "R$ 2.500,00" in e.mensagem and "R$ 250,00" in e.mensagem
+        for e in resultado.logs
+        if e.fase == "TOOL"
+    )
+
+
+def test_multiplos_valores_brl_emite_aviso_e_conclui_normalmente() -> None:
+    operacao = (
+        "Pagamento de aluguel de R$ 2.500,00 com multa de R$ 50,00 "
+        "via transferência bancária."
+    )
+    modelo = ModeloSimulado(
+        respostas=[
+            _call_consulta("c1"),
+            _call_registro("c2", valor_debito=2550.0, valor_credito=2550.0),
+            AIMessage(content="Lançamento total de R$ 2.550,00 concluído."),
+        ]
+    )
+    agent = AccountingAgent(llm=modelo, settings=_settings_teste())
+    resultado = agent.executar(operacao)
+
+    assert resultado.status == "concluido"
+    assert resultado.motivo_parada == "lancamento_registrado_e_validado"
+    assert resultado.lancamento is not None
+    assert resultado.lancamento.total_debitos == Decimal("2550.0")
+    assert any(
+        "múltiplos valores 'R$'" in e.mensagem
+        and "R$ 2.500,00" in e.mensagem
+        and "R$ 50,00" in e.mensagem
+        for e in resultado.logs
+        if e.fase == "VALIDATION"
+    )
+
+
+def test_interrupcao_por_erros_repetidos_de_grounding() -> None:
+    modelo = ModeloSimulado(
+        respostas=[
+            _call_registro("c1", valor_debito=250.0, valor_credito=250.0),
+            _call_registro("c2", valor_debito=25.0, valor_credito=25.0),
+            _call_registro("c3", valor_debito=25000.0, valor_credito=25000.0),
+        ]
+    )
+    agent = AccountingAgent(
+        llm=modelo,
+        settings=_settings_teste(max_consecutive_errors=3),
+    )
+    resultado = agent.executar(cli_module.CASOS_DESAFIO["A"])
+
+    assert resultado.status == "interrompido"
+    assert resultado.motivo_parada == "erros_repetidos"
+    assert resultado.iteracoes == 3
+    assert resultado.lancamento is None
+    assert all(
+        "R$ 2.500,00" in e.mensagem
+        for e in resultado.logs
+        if e.fase == "TOOL" and "registrar_lancamento" in e.mensagem
+    )

@@ -12,7 +12,7 @@
 | **Nome** | Lenon Fernandes Philippi |
 | **E-mail de inscrição** | lenonphilippi@gmail.com |
 | **Repositório GitHub** | https://github.com/len-onN/Projeto_AccountingAgent_I2A2Challenge |
-| **Versão / Tag entregue** | `AccountingAgent 0.4` · Tag `v0.4` |
+| **Versão / Tag entregue** | `AccountingAgent 0.4` · Tag base `v0.4` · Patch `v0.4.1` (`hotfix/amount-grounding`) |
 | **Branch de preparação** | `release/v0.4` (originada de `develop`) |
 | **Framework e modelos validados** | Python 3.12 + LangChain · **Google AI Studio (`gemini-helium`, `thinking_level=minimal`)** e **LM Studio local (`google/gemma-4-12b-qat`)** |
 
@@ -276,3 +276,29 @@ Objetivo: Registrar o pagamento do aluguel do escritório referente a novembro d
 3. Implementar adaptadores concretos de **`PlanoDeContasRepo` e `LedgerRepo` em SQLite/PostgreSQL**, além de *skills* especializadas no pacote reservado `src/accounting_agent/skills/`.
 4. Incorporar **aprovação humana (*human-in-the-loop*) por alçada** antes da efetivação de lançamentos acima de um limite monetário.
 5. Adicionar exceção explícita `!docs/logs/**/*.log` no `.gitignore` (na v0.4 os logs foram versionados explicitamente para preservar o `.gitignore` padrão Python).
+
+---
+
+### Evolução pós-v0.4 (patch v0.4.1 — Grounding determinístico de valor)
+
+Após a entrega da tag base `v0.4` (`15ad9f2`), o patch **`v0.4.1` (`hotfix/amount-grounding`)** fechou uma brecha entre **consistência interna** (`total_debitos == total_creditos`) e **fidelidade ao valor de entrada**: um LLM podia propor um lançamento balanceado com valor errado (ex.: `R$ 250,00` / `R$ 250,00` para uma operação de `R$ 2.500,00`) e passar pela validação puramente interna.
+
+**O que mudou (100% determinístico e sem expor o texto ao LLM):**
+- **`extrair_valores_brl(texto)` e `avaliar_grounding_valores(operacao_texto)`** em `src/accounting_agent/tools/validator.py`: extraem valores explícitos `R$` em `Decimal` exato (sem `float` e sem arredondamento silencioso), respeitando pontuação adjacente (ex.: `R$ 2.500,00,`) e ignorando formatos ambíguos (ex.: `R$ 2500.50`, `R$ 2.500,00,5`).
+- **`validar_lancamento(..., operacao_texto=None)`** (retrocompatível):
+  - **1 único valor `R$` explícito:** exige `total_debitos == valor_esperado` e `total_creditos == valor_esperado` em `Decimal`; em caso de divergência, retorna erro claro indicando o valor original vs. valores propostos (acionando `REPLAN` no loop).
+  - **0 valores ou `> 1` valores `R$`:** **não bloqueia** (evita falsos bloqueios em operações sem `R$`, valores por extenso ou frases com principal + encargos) e emite evento observável `[VALIDATION]` informando que a validação cruzada automática foi ignorada.
+- **Injeção fora do schema do LLM:** `operacao_texto` **não** foi adicionado a `RegistrarLancamentoArgs`; o `AccountingAgent.executar(operacao)` injeta o texto original diretamente em `build_accounting_tools(...)` e no gate final `_obter_lancamento_novo_valido(...)` (dupla garantia).
+- **Versão atualizada** para `0.4.1` em `pyproject.toml` e no rótulo do CLI em `src/accounting_agent/__main__.py`.
+
+**Verificação e evidências da `v0.4.1`:**
+- **Suíte offline (`pytest -v`):** ampliada de 55 para **79 testes passando** (cobrindo extração BRL, formatos ambíguos, valor único válido/divergente, não bloqueio para `None`/0/`> 1`, ocultação de `operacao_texto` no schema da tool, autocorreção com `REPLAN`, aviso em múltiplos valores e interrupção por `erros_repetidos` de grounding).
+- **Novos logs reais** preservados separadamente em [`docs/logs/v0.4.1/`](./logs/v0.4.1/) (sem sobrescrever `docs/logs/google/` e `docs/logs/lmstudio/` da `v0.4`):
+  - **LM Studio (`google/gemma-4-12b-qat`)** — 3/3 corretos em 3 iterações, sem regressões: [`operacao_a.log`](./logs/v0.4.1/lmstudio/operacao_a.log) (20,9 s), [`operacao_b.log`](./logs/v0.4.1/lmstudio/operacao_b.log) (13,9 s) e [`operacao_c.log`](./logs/v0.4.1/lmstudio/operacao_c.log) (20,9 s).
+  - **Google AI Studio (`gemini-helium`)** — [`operacao_a.log`](./logs/v0.4.1/google/operacao_a.log): D `4.1.2` / C `1.1.2`, R$ 2.500,00 em 3 iterações (2m46,8 s, compatível com a latência observada na `v0.4`).
+  - **Aviso não bloqueante para múltiplos `R$`** — [`aviso_multiplos_valores.log`](./logs/v0.4.1/lmstudio/aviso_multiplos_valores.log) (`R$ 2.500,00` + `R$ 50,00`): emitiu `[VALIDATION] aviso: múltiplos valores 'R$' encontrados na operação (R$ 2.500,00, R$ 50,00); validação cruzada automática ignorada para evitar falso bloqueio.` e concluiu com D `4.1.2` / C `1.1.2` de R$ 2.550,00 em 3 iterações (22,3 s).
+  - *(Nota: os logs em `docs/logs/v0.4.1/` foram capturados imediatamente antes do ajuste cosmético do cabeçalho `0.4` → `0.4.1` em `__main__.py`.)*
+
+**Limitação remanescente e achado para `v0.5+`:**
+- Valores por extenso e operações com múltiplos valores monetários continuam sem validação cruzada automática e dependem de entrada estruturada, interface de partidas compostas (`N:M`) ou revisão humana (HITL) na `v0.5+`.
+- No teste real [`aviso_multiplos_valores.log`](./logs/v0.4.1/lmstudio/aviso_multiplos_valores.log), o modelo planejou corretamente um lançamento composto (*Despesa de Aluguel* R$ 2.500,00 + *Despesa de Multas/Penalidades* R$ 50,00), mas — por não existir conta de multas no plano de 7 contas nem suporte a múltiplos débitos na ferramenta `registrar_lancamento` — consolidou os R$ 50,00 em `4.1.2` e deixou texto em tom de rascunho na `justificativa`, reforçando a importância de plano expandido, partidas compostas e escalonamento para HITL na próxima evolução.
