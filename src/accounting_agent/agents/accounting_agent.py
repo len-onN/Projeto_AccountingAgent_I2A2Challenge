@@ -36,7 +36,11 @@ from accounting_agent.tools.chart_of_accounts import (
     PlanoDeContasRepo,
 )
 from accounting_agent.tools.executor import executar_com_seguranca
-from accounting_agent.tools.validator import LancamentoContabil, validar_lancamento
+from accounting_agent.tools.validator import (
+    LancamentoContabil,
+    avaliar_grounding_valores,
+    validar_lancamento,
+)
 
 _TEXTO_ENCERRAMENTO_VAZIO = "(tentativa de encerramento sem chamada de ferramenta)"
 _MSG_CORRETIVA_ENCERRAMENTO = (
@@ -191,7 +195,9 @@ class AccountingAgent:
         )
 
     def _obter_lancamento_novo_valido(
-        self, contagem_inicial: int
+        self,
+        contagem_inicial: int,
+        operacao_texto: Optional[str] = None,
     ) -> tuple[Optional[LancamentoContabil], list[str]]:
         if self.ledger.contar() <= contagem_inicial:
             return None, []
@@ -204,6 +210,7 @@ class AccountingAgent:
             historico=ultimo.historico,
             justificativa=ultimo.justificativa,
             plano_repo=self.plano_repo,
+            operacao_texto=operacao_texto,
         )
         if erros:
             return None, erros
@@ -237,10 +244,15 @@ class AccountingAgent:
 
         self._emitir(logs, "PLANNING", f"Plano gerado:\n{_formatar_plano(plano)}")
 
+        _, aviso_grounding = avaliar_grounding_valores(operacao)
+        if aviso_grounding is not None:
+            self._emitir(logs, "VALIDATION", aviso_grounding)
+
         tools_list = build_accounting_tools(
             ledger=self.ledger,
             plano_repo=self.plano_repo,
             falhas_transitorias_simuladas=self.falhas_transitorias_simuladas,
+            operacao_texto=operacao,
         )
         ferramentas = {tool.name: tool for tool in tools_list}
         llm_com_tools = self.llm.bind_tools(tools_list)
@@ -304,7 +316,8 @@ class AccountingAgent:
             if not tool_calls and not invalid_tool_calls:
                 texto_ai = extract_text(ai)
                 lancamento_valido, erros_gate = self._obter_lancamento_novo_valido(
-                    contagem_inicial
+                    contagem_inicial,
+                    operacao_texto=operacao,
                 )
 
                 if lancamento_valido is not None:
