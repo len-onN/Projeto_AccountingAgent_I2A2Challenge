@@ -10,6 +10,10 @@ from accounting_agent.tools import (
     Partida,
     validar_lancamento,
 )
+from accounting_agent.tools.validator import (
+    avaliar_grounding_valores,
+    extrair_valores_brl,
+)
 
 
 @pytest.fixture
@@ -184,3 +188,129 @@ def test_recusa_ausencia_de_debito_ou_credito(
         plano_repo=plano_repo,
     )
     assert any("débito" in erro.lower() for erro in erros_sem_debito)
+
+
+@pytest.mark.parametrize(
+    ("texto", "esperado"),
+    [
+        ("Pagamento de aluguel no valor de R$ 2.500,00.", [Decimal("2500.00")]),
+        ("Referente a nov/2026, no valor de R$ 2.500,00, por transferência.", [Decimal("2500.00")]),
+        ("Compra rápida por R$2500,00 via Pix.", [Decimal("2500.00")]),
+        ("Material de escritório pago por R$ 480,00, em dinheiro.", [Decimal("480.00")]),
+        ("Reembolso de R$ 1.200.", [Decimal("1200")]),
+        ("Parcela de R$ 1.200, paga em dia.", [Decimal("1200")]),
+        ("Taxa administrativa de R$ 300 e nada mais.", [Decimal("300")]),
+        ("Recebimento de R$ 1.200,50 por serviços.", [Decimal("1200.50")]),
+        ("Aquisição de imóvel por R$ 1.000.000,99.", [Decimal("1000000.99")]),
+        ("Valor com três casas R$ 100,125 sem arredondar.", [Decimal("100.125")]),
+        ("Pagamento de dois mil e quinhentos reais em dinheiro.", []),
+        ("Aluguel de R$ 2.500,00 com multa de R$ 50,00.", [Decimal("2500.00"), Decimal("50.00")]),
+    ],
+)
+def test_extrair_valores_brl(texto: str, esperado: list[Decimal]) -> None:
+    assert extrair_valores_brl(texto) == esperado
+
+
+def test_extrair_valores_brl_rejeita_separador_decimal_ambiguo_ou_prefixo() -> None:
+    assert extrair_valores_brl("Valor em BR$ 100,00 não é BRL.") == []
+    assert extrair_valores_brl("Formato ambíguo R$ 2500.50 ignorado.") == []
+    assert extrair_valores_brl("Formato malformado R$ 2.500,00,5 ignorado.") == []
+    assert extrair_valores_brl("Formato inválido R$ 1.2005 ignorado.") == []
+
+
+def test_avaliar_grounding_valores() -> None:
+    valor, aviso = avaliar_grounding_valores("Pagamento de R$ 2.500,00.")
+    assert valor == Decimal("2500.00")
+    assert aviso is None
+
+    valor_zero, aviso_zero = avaliar_grounding_valores("Pagamento sem símbolo monetário.")
+    assert valor_zero is None
+    assert aviso_zero is not None
+    assert "nenhum valor explícito 'r$'" in aviso_zero.lower()
+
+    valor_multi, aviso_multi = avaliar_grounding_valores(
+        "Pagamento de R$ 2.500,00 com multa de R$ 50,00."
+    )
+    assert valor_multi is None
+    assert aviso_multi is not None
+    assert "múltiplos valores 'r$'" in aviso_multi.lower()
+    assert "R$ 2.500,00" in aviso_multi
+    assert "R$ 50,00" in aviso_multi
+
+
+def test_validar_lancamento_grounding_valor_unico_valido(
+    plano_repo: InMemoryPlanoDeContasRepo,
+) -> None:
+    partidas = [
+        Partida(conta="4.1.2", tipo="debito", valor=Decimal("2500.00")),
+        Partida(conta="1.1.2", tipo="credito", valor=Decimal("2500.00")),
+    ]
+    erros = validar_lancamento(
+        partidas=partidas,
+        historico="Pagamento de aluguel via transferência bancária",
+        justificativa="Despesa de aluguel debitada e banco creditado.",
+        plano_repo=plano_repo,
+        operacao_texto="Pagamento de aluguel no valor de R$ 2.500,00 via transferência.",
+    )
+    assert erros == []
+
+    # Inteiro sem centavos no texto deve casar exatamente com Decimal("300.00").
+    partidas_int = [
+        Partida(conta="4.1.1", tipo="debito", valor=Decimal("300.00")),
+        Partida(conta="1.1.1", tipo="credito", valor=Decimal("300.00")),
+    ]
+    erros_int = validar_lancamento(
+        partidas=partidas_int,
+        historico="Compra de material em dinheiro",
+        justificativa="Material debitado e caixa creditado.",
+        plano_repo=plano_repo,
+        operacao_texto="Compra de material por R$ 300.",
+    )
+    assert erros_int == []
+
+
+def test_validar_lancamento_grounding_rejeita_valor_divergente(
+    plano_repo: InMemoryPlanoDeContasRepo,
+) -> None:
+    partidas = [
+        Partida(conta="4.1.2", tipo="debito", valor=Decimal("250.00")),
+        Partida(conta="1.1.2", tipo="credito", valor=Decimal("250.00")),
+    ]
+    erros = validar_lancamento(
+        partidas=partidas,
+        historico="Pagamento de aluguel via transferência bancária",
+        justificativa="Despesa de aluguel debitada e banco creditado.",
+        plano_repo=plano_repo,
+        operacao_texto="Pagamento de aluguel no valor de R$ 2.500,00 via transferência.",
+    )
+    assert len(erros) == 1
+    assert "Valor divergente da operação original" in erros[0]
+    assert "R$ 2.500,00" in erros[0]
+    assert "débito de R$ 250,00" in erros[0]
+    assert "crédito de R$ 250,00" in erros[0]
+
+
+@pytest.mark.parametrize(
+    "operacao_texto",
+    [
+        None,
+        "Pagamento de dois mil e quinhentos reais sem símbolo.",
+        "Aluguel de R$ 2.500,00 com multa de R$ 50,00 via banco.",
+    ],
+)
+def test_validar_lancamento_grounding_nao_bloqueia_none_zero_ou_multiplos(
+    plano_repo: InMemoryPlanoDeContasRepo,
+    operacao_texto: str | None,
+) -> None:
+    partidas = [
+        Partida(conta="4.1.2", tipo="debito", valor=Decimal("2550.00")),
+        Partida(conta="1.1.2", tipo="credito", valor=Decimal("2550.00")),
+    ]
+    erros = validar_lancamento(
+        partidas=partidas,
+        historico="Pagamento de aluguel com encargos",
+        justificativa="Valor total pago por transferência bancária.",
+        plano_repo=plano_repo,
+        operacao_texto=operacao_texto,
+    )
+    assert erros == []

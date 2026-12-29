@@ -77,6 +77,7 @@ def build_accounting_tools(
     ledger: LedgerRepo,
     plano_repo: PlanoDeContasRepo,
     falhas_transitorias_simuladas: int = 0,
+    operacao_texto: Optional[str] = None,
 ) -> list[BaseTool]:
     """Constrói as ferramentas contábeis com tratamento explícito de erros."""
     falhas_restantes = max(0, falhas_transitorias_simuladas)
@@ -129,6 +130,7 @@ def build_accounting_tools(
             historico=historico,
             justificativa=justificativa,
             plano_repo=plano_repo,
+            operacao_texto=operacao_texto,
         )
         if erros:
             detalhes = "; ".join(erros)

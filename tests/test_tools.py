@@ -29,13 +29,17 @@ from accounting_agent.tools import (
 )
 
 
-def _tools_map(falhas_transitorias_simuladas: int = 0):
+def _tools_map(
+    falhas_transitorias_simuladas: int = 0,
+    operacao_texto: str | None = None,
+):
     ledger = InMemoryLedger()
     plano_repo = InMemoryPlanoDeContasRepo()
     tools = build_accounting_tools(
         ledger=ledger,
         plano_repo=plano_repo,
         falhas_transitorias_simuladas=falhas_transitorias_simuladas,
+        operacao_texto=operacao_texto,
     )
     return ledger, plano_repo, {t.name: t for t in tools}
 
@@ -176,6 +180,37 @@ def test_registrar_lancamento_rejeita_dados_invalidos(
         tool.invoke(payload)
 
     assert esperado in str(exc_info.value).lower()
+    assert ledger.contar() == 0
+
+
+def test_registrar_lancamento_schema_nao_expoe_operacao_texto() -> None:
+    _, _, ferramentas = _tools_map(operacao_texto="Pagamento de aluguel de R$ 2.500,00.")
+    tool = ferramentas["registrar_lancamento"]
+    assert tool.args_schema is not None
+    assert "operacao_texto" not in tool.args_schema.model_fields
+
+
+def test_registrar_lancamento_rejeita_valor_divergente_da_operacao() -> None:
+    ledger, _, ferramentas = _tools_map(
+        operacao_texto="Pagamento de aluguel no valor de R$ 2.500,00 via banco."
+    )
+    tool = ferramentas["registrar_lancamento"]
+
+    with pytest.raises(ErroFerramenta) as exc_info:
+        tool.invoke(
+            {
+                "debito": "4.1.2",
+                "credito": "1.1.2",
+                "valor_debito": 250.0,
+                "valor_credito": 250.0,
+                "historico": "Pagamento de aluguel via transferência",
+                "justificativa": "Despesa de aluguel debitada e banco creditado.",
+            }
+        )
+
+    mensagem = str(exc_info.value)
+    assert "R$ 2.500,00" in mensagem
+    assert "R$ 250,00" in mensagem
     assert ledger.contar() == 0
 
 
