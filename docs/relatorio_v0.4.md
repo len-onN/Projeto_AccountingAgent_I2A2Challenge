@@ -9,9 +9,9 @@
 
 | Campo | Informação |
 | :--- | :--- |
-| **Nome** | `[PREENCHER NOME]` |
-| **E-mail de inscrição** | `[PREENCHER E-MAIL]` |
-| **Repositório GitHub** | `[PREENCHER URL DO REPOSITÓRIO GITHUB]` |
+| **Nome** | Lenon Fernandes Philippi |
+| **E-mail de inscrição** | lenonphilippi@gmail.com |
+| **Repositório GitHub** | https://github.com/len-onN/Projeto_AccountingAgent_I2A2Challenge |
 | **Versão / Tag entregue** | `AccountingAgent 0.4` · Tag `v0.4` |
 | **Branch de preparação** | `release/v0.4` (originada de `develop`) |
 | **Framework e modelos validados** | Python 3.12 + LangChain · **Google AI Studio (`gemini-helium`, `thinking_level=minimal`)** e **LM Studio local (`google/gemma-4-12b-qat`)** |
