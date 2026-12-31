@@ -170,7 +170,7 @@ TOOL_RETRY_BASE_DELAY=0.2
 .\.venv\Scripts\pytest -v
 ```
 
-Suíte atual: **80 testes unitários e de integração offline** cobrindo validador contábil (incluindo *grounding* monetário BRL), ferramentas, executor seguro, sanitização multi-modelo, planner, fallback JSON, loop resiliente e CLI.
+Suíte atual: **85 testes unitários e de integração offline** cobrindo validador contábil (incluindo *grounding* monetário BRL), ferramentas, executor seguro, sanitização multi-modelo, planner, fallback JSON, *fail-fast* em cota HTTP 429, loop resiliente e CLI.
 
 ### 2. Google AI Studio (`--provider google`)
 
@@ -212,6 +212,8 @@ Injeta 1 `ErroTransitorio` simulado na primeira chamada a `consultar_plano_de_co
 ```powershell
 .\.venv\Scripts\python -m accounting_agent --provider google --caso A --simular-erro-transitorio --salvar-log docs/logs/google/evidencia_retry_transitorio.log
 ```
+
+> **Cota esgotada (`HTTP 429 / RESOURCE_EXHAUSTED`):** erros de cota/rate limit **não** disparam retries (nem no SDK do Gemini nem no *fallback* JSON do planner). A execução é encerrada imediatamente com `motivo_parada="cota_esgotada"`, exibindo no terminal e gravando no log o modelo, o limite informado, o prazo estimado de renovação (quando enviado pela API) e o link [aistudio.google.com/rate-limit](https://aistudio.google.com/rate-limit). Em `--caso todos`, os casos restantes também são abortados.
 
 ---
 
