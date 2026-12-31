@@ -771,3 +771,71 @@ def test_interrupcao_por_erros_repetidos_de_grounding() -> None:
         for e in resultado.logs
         if e.fase == "TOOL" and "registrar_lancamento" in e.mensagem
     )
+
+
+def test_quota_429_no_planning_nao_executa_fallback_e_aborta_lote_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    chamadas_llm = 0
+
+    class ModeloCotaEsgotada:
+        def with_structured_output(self, schema: object, **_kwargs: object) -> object:
+            return self
+
+        def bind_tools(self, _tools: object) -> object:
+            return self
+
+        def invoke(self, _messages: object) -> object:
+            nonlocal chamadas_llm
+            chamadas_llm += 1
+            raise RuntimeError(
+                "Error calling model 'gemini-helium' (RESOURCE_EXHAUSTED): "
+                "429 RESOURCE_EXHAUSTED {'retryDelay': '3600s', 'quotaValue': '20'}"
+            )
+
+    settings = _settings_teste()
+    monkeypatch.setattr(cli_module, "load_settings", lambda provider_override=None: settings)
+    monkeypatch.setattr(
+        cli_module, "create_chat_model", lambda _settings: ModeloCotaEsgotada()
+    )
+
+    arquivo_md = tmp_path / "cota.md"
+    exit_code = cli_module.main(
+        ["--caso", "todos", "--salvar-log", str(arquivo_md)]
+    )
+
+    assert exit_code == 1
+    # 1 única chamada: sem retry e sem fallback JSON no planner, e sem tentar B ou C.
+    assert chamadas_llm == 1
+    err = capsys.readouterr().err
+    assert "2 caso(s) restante(s) não executado(s)" in err
+    conteudo = arquivo_md.read_text(encoding="utf-8")
+    assert "Motivo de parada: cota_esgotada" in conteudo
+    assert "Cota da API esgotada (HTTP 429 / RESOURCE_EXHAUSTED)." in conteudo
+    assert "1h" in conteudo
+    assert "(Caso B)" not in conteudo
+    assert "(Caso C)" not in conteudo
+
+
+def test_quota_429_durante_loop_encerra_com_cota_esgotada() -> None:
+    chamadas_loop = 0
+
+    class ModeloFalhaLoopCota(ModeloSimulado):
+        def invoke(self, msgs: list[BaseMessage]) -> AIMessage:
+            nonlocal chamadas_loop
+            chamadas_loop += 1
+            raise RuntimeError("HTTP 429 RESOURCE_EXHAUSTED {'retryDelay': '60s'}")
+
+    agent = AccountingAgent(llm=ModeloFalhaLoopCota(respostas=[]), settings=_settings_teste())
+    resultado = agent.executar(cli_module.CASOS_DESAFIO["A"])
+
+    assert resultado.status == "erro"
+    assert resultado.motivo_parada == "cota_esgotada"
+    assert resultado.iteracoes == 1
+    assert chamadas_loop == 1
+    assert any(
+        e.fase == "ERROR" and "Cota da API esgotada" in e.mensagem
+        for e in resultado.logs
+    )
+    assert resultado.plano is not None
+    assert all(etapa.status == "falhou" for etapa in resultado.plano.etapas)

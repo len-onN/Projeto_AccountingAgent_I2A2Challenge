@@ -267,7 +267,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     relatorios: list[tuple[str, str]] = []
     todos_ok = True
 
-    for rotulo, operacao, nome_arquivo in execucoes:
+    for idx, (rotulo, operacao, nome_arquivo) in enumerate(execucoes):
         print(f"\n=== Executando {rotulo} ===", flush=True)
         print(f"Operação: {operacao}", flush=True)
         print(
@@ -297,6 +297,17 @@ def main(argv: Optional[list[str]] = None) -> int:
 
         print("\n--- RESPOSTA FINAL ---", flush=True)
         print(resultado.resposta_final, flush=True)
+
+        if resultado.motivo_parada == "cota_esgotada":
+            restantes = len(execucoes) - idx - 1
+            if restantes > 0:
+                print(
+                    f"\nERRO: Cota da API esgotada. Encerrando imediatamente "
+                    f"({restantes} caso(s) restante(s) não executado(s)).",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            break
 
     if args.salvar_logs_dir is not None:
         pasta = Path(args.salvar_logs_dir)

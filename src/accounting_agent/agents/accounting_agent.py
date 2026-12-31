@@ -27,7 +27,11 @@ from accounting_agent.agents.schemas import (
     ResultadoExecucao,
 )
 from accounting_agent.config import Settings
-from accounting_agent.llm.factory import extract_text, invoke_with_retry
+from accounting_agent.llm.factory import (
+    QuotaExceededError,
+    extract_text,
+    invoke_with_retry,
+)
 from accounting_agent.tools.accounting_tools import build_accounting_tools
 from accounting_agent.tools.chart_of_accounts import (
     InMemoryLedger,
@@ -223,6 +227,24 @@ class AccountingAgent:
 
         try:
             plano = gerar_plano(operacao=operacao, llm=self.llm, settings=self.settings)
+        except QuotaExceededError as exc:
+            msg = exc.formatar_mensagem()
+            self._emitir(logs, "ERROR", msg)
+            self._emitir(
+                logs,
+                "FINISH",
+                "Execução encerrada por cota da API esgotada (motivo: cota_esgotada).",
+            )
+            return ResultadoExecucao(
+                operacao=operacao,
+                plano=None,
+                status="erro",
+                motivo_parada="cota_esgotada",
+                iteracoes=0,
+                lancamento=None,
+                resposta_final=msg,
+                logs=logs,
+            )
         except Exception as exc:
             msg = f"Falha ao gerar o plano de execução: {exc}"
             self._emitir(logs, "ERROR", msg)
@@ -285,6 +307,31 @@ class AccountingAgent:
                     lambda: llm_com_tools.invoke(msgs),
                     max_retries=self.settings.llm_max_retries,
                     base_delay=self.settings.llm_retry_base_delay,
+                )
+            except QuotaExceededError as exc:
+                _marcar_etapas_falha(plano)
+                msg = (
+                    f"Execução interrompida na iteração {iteracao}: "
+                    f"{exc.formatar_mensagem()}"
+                )
+                self._emitir(logs, "ERROR", msg)
+                self._emitir(
+                    logs,
+                    "FINISH",
+                    (
+                        "Execução encerrada por cota da API esgotada (motivo: cota_esgotada, "
+                        f"iterações: {iteracao}).\nPlano final:\n{_formatar_plano(plano)}"
+                    ),
+                )
+                return ResultadoExecucao(
+                    operacao=operacao,
+                    plano=plano,
+                    status="erro",
+                    motivo_parada="cota_esgotada",
+                    iteracoes=iteracao,
+                    lancamento=None,
+                    resposta_final=msg,
+                    logs=logs,
                 )
             except Exception as exc:
                 _marcar_etapas_falha(plano)

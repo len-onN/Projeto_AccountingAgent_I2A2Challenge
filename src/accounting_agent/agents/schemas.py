@@ -33,6 +33,7 @@ MotivoParada = Literal[
     "lancamento_registrado_e_validado",
     "falha_no_planejamento",
     "falha_na_chamada_llm",
+    "cota_esgotada",
     "sem_progresso",
     "erros_repetidos",
     "limite_de_iteracoes",

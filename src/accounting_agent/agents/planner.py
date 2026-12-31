@@ -9,6 +9,7 @@ from accounting_agent.agents.prompts import PROMPT_PLANEJADOR
 from accounting_agent.agents.schemas import PlanoExecucao, PlanoGerado
 from accounting_agent.config import Settings
 from accounting_agent.llm.factory import (
+    QuotaExceededError,
     build_structured_llm,
     extract_json_object,
     extract_text,
@@ -64,6 +65,8 @@ def gerar_plano(
                 f"Retorno inesperado do structured output: {type(resposta).__name__}."
             )
         return PlanoExecucao.from_gerado(gerado)
+    except QuotaExceededError:
+        raise
     except Exception as primary_exc:
         mensagens_fallback = [
             SystemMessage(content=f"{PROMPT_PLANEJADOR}{_INSTRUCAO_JSON_FALLBACK}"),
@@ -85,6 +88,8 @@ def gerar_plano(
             json_puro = extract_json_object(texto)
             gerado = PlanoGerado.model_validate_json(json_puro)
             return PlanoExecucao.from_gerado(gerado)
+        except QuotaExceededError:
+            raise
         except Exception as fallback_exc:
             raise ValueError(
                 f"Falha no planejamento estruturado ({primary_exc}) e no fallback "

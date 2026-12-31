@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from decimal import Decimal
 from unittest.mock import patch
 
@@ -14,11 +15,14 @@ from accounting_agent.config import Settings, load_settings
 from accounting_agent.llm.factory import (
     GoogleGeminiStrategy,
     LMStudioStrategy,
+    QuotaExceededError,
+    build_quota_exceeded_error,
     build_structured_llm,
     extract_json_object,
     extract_text,
     get_provider_strategy,
     invoke_with_retry,
+    is_quota_exceeded_error,
 )
 from accounting_agent.tools import (
     ErroFerramenta,
@@ -405,3 +409,60 @@ def test_invoke_with_retry_apenas_em_falhas_transitorias() -> None:
     with pytest.raises(ValueError):
         invoke_with_retry(erro_value, max_retries=3, base_delay=0.1)
     assert chamadas_val == 1
+
+
+def test_invoke_with_retry_fail_fast_em_429_sem_sleep() -> None:
+    erro_real = (
+        "Error calling model 'gemini-helium' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. "
+        "{'error': {'code': 429, 'message': 'Please retry in 7h24m11.297s.', "
+        "'status': 'RESOURCE_EXHAUSTED', 'details': ["
+        "{'quotaId': 'GenerateRequestsPerDayPerProjectPerModel-FreeTier', "
+        "'quotaDimensions': {'location': 'global', 'model': 'gemini-helium'}, "
+        "'quotaValue': '20'}, {'retryDelay': '26651s'}]}}"
+    )
+    chamadas = 0
+
+    def erro_quota() -> str:
+        nonlocal chamadas
+        chamadas += 1
+        raise RuntimeError(erro_real)
+
+    assert is_quota_exceeded_error(RuntimeError(erro_real)) is True
+
+    with patch("accounting_agent.llm.factory.time.sleep") as mock_sleep:
+        with pytest.raises(QuotaExceededError) as exc_info:
+            invoke_with_retry(erro_quota, max_retries=3, base_delay=1.0)
+
+    assert chamadas == 1
+    assert mock_sleep.call_count == 0
+    exc = exc_info.value
+    assert exc.model == "gemini-helium"
+    assert exc.quota_value == "20"
+    assert exc.quota_id == "GenerateRequestsPerDayPerProjectPerModel-FreeTier"
+    assert exc.retry_delay_seconds == 26651.0
+    assert "7h 24min 11s" in str(exc)
+    assert "https://aistudio.google.com/rate-limit" in str(exc)
+
+
+def test_build_quota_exceeded_error_parse_fallback_retry_in_e_sem_prazo() -> None:
+    agora = datetime(2026, 12, 30, 21, 30, 0)
+    exc_retry_in = RuntimeError(
+        "429 RESOURCE_EXHAUSTED Please retry in 2h5m30s."
+    )
+    parsed = build_quota_exceeded_error(exc_retry_in, agora=agora)
+    assert parsed.retry_delay_seconds == 2 * 3600 + 5 * 60 + 30
+    assert parsed.estimated_reset_at == datetime(2026, 12, 30, 23, 35, 30)
+    assert "30/12/2026 23:35:30" in str(parsed)
+
+    exc_sem_prazo = RuntimeError("HTTP 429 Too Many Requests")
+    parsed_sem = build_quota_exceeded_error(exc_sem_prazo, agora=agora)
+    assert parsed_sem.retry_delay_seconds is None
+    assert parsed_sem.estimated_reset_at is None
+    assert "não informou o prazo de renovação" in str(parsed_sem)
+
+
+def test_google_strategy_desabilita_retries_internos_sdk() -> None:
+    settings = Settings(llm_provider="google", google_api_key="fake-key")
+    with patch("langchain_google_genai.ChatGoogleGenerativeAI") as mock_cls:
+        GoogleGeminiStrategy().create_chat_model(settings)
+    assert mock_cls.call_args.kwargs["max_retries"] == 0
