@@ -19,6 +19,8 @@ from accounting_agent.tools.chart_of_accounts import (
     PlanoDeContasRepo,
 )
 
+DIRETORIO_LOGS_PADRAO = "docs/logs"
+
 CASOS_DESAFIO: dict[str, str] = {
     "A": (
         "Pagamento do aluguel do escritório referente a novembro de 2026, "
@@ -53,15 +55,6 @@ def _nome_modelo_ativo(settings: Settings) -> str:
     if settings.llm_provider == "google":
         return settings.google_model
     return settings.lmstudio_model
-
-
-def _eh_caminho_diretorio(caminho_str: str) -> bool:
-    if caminho_str.endswith(("/", "\\")):
-        return True
-    caminho = Path(caminho_str)
-    if caminho.exists() and caminho.is_dir():
-        return True
-    return caminho.suffix.lower() not in {".txt", ".log"}
 
 
 def formatar_relatorio_execucao(
@@ -176,13 +169,28 @@ def _construir_parser() -> argparse.ArgumentParser:
         default=None,
         help="Sobrescreve LLM_PROVIDER do ambiente/.env.",
     )
-    parser.add_argument(
+    grupo_saida = parser.add_mutually_exclusive_group()
+    grupo_saida.add_argument(
         "--salvar-log",
         type=str,
         default=None,
+        metavar="ARQUIVO",
         help=(
-            "Caminho do arquivo (ou diretório em '--caso todos') para salvar o "
-            "relatório completo de execução em UTF-8."
+            "Salva o relatório completo de execução em um único arquivo UTF-8 "
+            "(em '--caso todos', consolida os 3 relatórios no mesmo arquivo)."
+        ),
+    )
+    grupo_saida.add_argument(
+        "--salvar-logs-dir",
+        nargs="?",
+        const=DIRETORIO_LOGS_PADRAO,
+        default=None,
+        type=str,
+        metavar="DIRETORIO",
+        help=(
+            "Salva um arquivo UTF-8 por execução no diretório informado "
+            f"(padrão sem argumento: {DIRETORIO_LOGS_PADRAO}). "
+            "Funciona para caso único, '--operacao' e '--caso todos'."
         ),
     )
     parser.add_argument(
@@ -208,6 +216,27 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = _construir_parser()
     args = parser.parse_args(argv)
 
+    if args.salvar_log is not None:
+        destino_log = Path(args.salvar_log)
+        if destino_log.exists() and destino_log.is_dir():
+            print(
+                f"ERRO: --salvar-log espera um arquivo, mas '{args.salvar_log}' é um diretório. "
+                "Use --salvar-logs-dir para salvar em pasta.",
+                file=sys.stderr,
+                flush=True,
+            )
+            return 1
+    elif args.salvar_logs_dir is not None:
+        pasta_log = Path(args.salvar_logs_dir)
+        if pasta_log.exists() and not pasta_log.is_dir():
+            print(
+                f"ERRO: --salvar-logs-dir espera um diretório, mas '{args.salvar_logs_dir}' é um arquivo. "
+                "Use --salvar-log para salvar em arquivo único.",
+                file=sys.stderr,
+                flush=True,
+            )
+            return 1
+
     try:
         settings = load_settings(provider_override=args.provider)
         llm = create_chat_model(settings)
@@ -223,7 +252,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         execucoes: list[tuple[Optional[str], str, str]] = [
             ("Operação livre", args.operacao, "operacao_livre.log")
         ]
-        modo_todos = False
     else:
         caso = args.caso or "A"
         if caso == "todos":
@@ -231,12 +259,10 @@ def main(argv: Optional[list[str]] = None) -> int:
                 (f"Caso {k}", CASOS_DESAFIO[k], f"operacao_{k.lower()}.log")
                 for k in ("A", "B", "C")
             ]
-            modo_todos = True
         else:
             execucoes = [
                 (f"Caso {caso}", CASOS_DESAFIO[caso], f"operacao_{caso.lower()}.log")
             ]
-            modo_todos = False
 
     relatorios: list[tuple[str, str]] = []
     todos_ok = True
@@ -272,18 +298,17 @@ def main(argv: Optional[list[str]] = None) -> int:
         print("\n--- RESPOSTA FINAL ---", flush=True)
         print(resultado.resposta_final, flush=True)
 
-    if args.salvar_log:
-        if modo_todos and _eh_caminho_diretorio(args.salvar_log):
-            pasta = Path(args.salvar_log)
-            for nome_arquivo, relatorio in relatorios:
-                destino = pasta / nome_arquivo
-                _salvar_arquivo_utf8(destino, relatorio)
-                print(f"Log salvo em: {destino}", flush=True)
-        else:
-            destino = Path(args.salvar_log)
-            conteudo = "\n\n".join(rel for _, rel in relatorios)
-            _salvar_arquivo_utf8(destino, conteudo)
+    if args.salvar_logs_dir is not None:
+        pasta = Path(args.salvar_logs_dir)
+        for nome_arquivo, relatorio in relatorios:
+            destino = pasta / nome_arquivo
+            _salvar_arquivo_utf8(destino, relatorio)
             print(f"Log salvo em: {destino}", flush=True)
+    elif args.salvar_log is not None:
+        destino = Path(args.salvar_log)
+        conteudo = "\n\n".join(rel for _, rel in relatorios)
+        _salvar_arquivo_utf8(destino, conteudo)
+        print(f"Log salvo em: {destino}", flush=True)
 
     return 0 if todos_ok else 1
 
