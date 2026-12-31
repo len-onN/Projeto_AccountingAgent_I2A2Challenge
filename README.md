@@ -170,7 +170,7 @@ TOOL_RETRY_BASE_DELAY=0.2
 .\.venv\Scripts\pytest -v
 ```
 
-Suíte atual: **79 testes unitários e de integração offline** cobrindo validador contábil (incluindo *grounding* monetário BRL), ferramentas, executor seguro, sanitização multi-modelo, planner, fallback JSON, loop resiliente e CLI.
+Suíte atual: **80 testes unitários e de integração offline** cobrindo validador contábil (incluindo *grounding* monetário BRL), ferramentas, executor seguro, sanitização multi-modelo, planner, fallback JSON, loop resiliente e CLI.
 
 ### 2. Google AI Studio (`--provider google`)
 
@@ -179,7 +179,7 @@ Suíte atual: **79 testes unitários e de integração offline** cobrindo valida
 .\.venv\Scripts\python -m accounting_agent --provider google --caso A
 
 # Todos os casos oficiais (A, B e C) salvando logs individuais em UTF-8
-.\.venv\Scripts\python -m accounting_agent --provider google --caso todos --salvar-log docs/logs/google/
+.\.venv\Scripts\python -m accounting_agent --provider google --caso todos --salvar-logs-dir docs/logs/google/
 ```
 
 ### 3. LM Studio local (`--provider lmstudio`)
@@ -187,7 +187,7 @@ Suíte atual: **79 testes unitários e de integração offline** cobrindo valida
 Inicie o *Local Server* no LM Studio (`http://localhost:1234/v1`) com suporte a *Tools* ativo e execute:
 
 ```powershell
-.\.venv\Scripts\python -m accounting_agent --provider lmstudio --caso todos --salvar-log docs/logs/lmstudio/
+.\.venv\Scripts\python -m accounting_agent --provider lmstudio --caso todos --salvar-logs-dir docs/logs/lmstudio/
 ```
 
 ### 4. Casos individuais e texto livre
@@ -199,6 +199,10 @@ Inicie o *Local Server* no LM Studio (`http://localhost:1234/v1`) com suporte a 
 
 # Operação arbitrária em texto livre
 .\.venv\Scripts\python -m accounting_agent --provider google --operacao "Pagamento de fornecedor no valor de R$ 950,00 por transferência bancária."
+
+# Salvando em diretório padrão (docs/logs/) ou customizado (funciona também para caso único)
+.\.venv\Scripts\python -m accounting_agent --provider google --caso A --salvar-logs-dir
+.\.venv\Scripts\python -m accounting_agent --provider google --caso todos --salvar-log docs/logs/execucao_completa.log
 ```
 
 ### 5. Simulação de falha transitória (retry com backoff)

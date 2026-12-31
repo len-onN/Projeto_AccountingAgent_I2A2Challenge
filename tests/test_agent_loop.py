@@ -587,7 +587,9 @@ def test_cli_salva_log_unico_e_diretorio_em_utf8(
     monkeypatch.setattr(cli_module, "create_chat_model", lambda _settings: modelo_todos)
 
     pasta_logs = tmp_path / "todos_logs"
-    exit_code_todos = cli_module.main(["--caso", "todos", "--salvar-log", str(pasta_logs)])
+    exit_code_todos = cli_module.main(
+        ["--caso", "todos", "--salvar-logs-dir", str(pasta_logs)]
+    )
     assert exit_code_todos == 0
     for nome in ("operacao_a.log", "operacao_b.log", "operacao_c.log"):
         arquivo = pasta_logs / nome
@@ -619,6 +621,77 @@ def test_cli_salva_log_unico_e_diretorio_em_utf8(
     assert "(Caso A)" in texto_cons
     assert "(Caso B)" in texto_cons
     assert "(Caso C)" in texto_cons
+
+
+def test_cli_salvar_logs_dir_padrao_custom_e_validacoes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = _settings_teste()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli_module, "load_settings", lambda provider_override=None: settings)
+
+    # 1. Caso único com --salvar-logs-dir sem argumento usa o diretório padrão.
+    monkeypatch.setattr(
+        cli_module,
+        "create_chat_model",
+        lambda _settings: ModeloSimulado(
+            respostas=[_call_consulta("c1"), _call_registro("c2"), AIMessage(content="ok")]
+        ),
+    )
+    assert cli_module.main(["--caso", "A", "--salvar-logs-dir"]) == 0
+    log_padrao = tmp_path / cli_module.DIRETORIO_LOGS_PADRAO / "operacao_a.log"
+    assert log_padrao.exists()
+    assert "Caso A" in log_padrao.read_text(encoding="utf-8")
+
+    # 2. Caso único com --salvar-logs-dir customizado.
+    pasta_custom = tmp_path / "custom_dir"
+    monkeypatch.setattr(
+        cli_module,
+        "create_chat_model",
+        lambda _settings: ModeloSimulado(
+            respostas=[_call_consulta("c1"), _call_registro("c2"), AIMessage(content="ok")]
+        ),
+    )
+    assert cli_module.main(["--caso", "A", "--salvar-logs-dir", str(pasta_custom)]) == 0
+    assert (pasta_custom / "operacao_a.log").exists()
+
+    # 3. --salvar-log aceita extensão .md (nova ou já existente) sem tratar como pasta.
+    arquivo_md = tmp_path / "relatorio.md"
+    arquivo_md.write_text("antigo", encoding="utf-8")
+    monkeypatch.setattr(
+        cli_module,
+        "create_chat_model",
+        lambda _settings: ModeloSimulado(
+            respostas=[
+                _call_consulta("a1"),
+                _call_registro("a2", debito="4.1.2", credito="1.1.2", valor_debito=2500.0, valor_credito=2500.0),
+                AIMessage(content="A ok"),
+                _call_consulta("b1"),
+                _call_registro("b2", debito="4.1.1", credito="1.1.1", valor_debito=480.0, valor_credito=480.0),
+                AIMessage(content="B ok"),
+                _call_consulta("c1"),
+                _call_registro("c2", debito="1.1.2", credito="1.1.3", valor_debito=1200.0, valor_credito=1200.0),
+                AIMessage(content="C ok"),
+            ]
+        ),
+    )
+    assert cli_module.main(["--caso", "todos", "--salvar-log", str(arquivo_md)]) == 0
+    assert arquivo_md.is_file()
+    texto_md = arquivo_md.read_text(encoding="utf-8")
+    assert "(Caso A)" in texto_md and "(Caso C)" in texto_md
+
+    # 4. Validação fail-fast de tipo de caminho e exclusão mútua.
+    assert cli_module.main(["--caso", "A", "--salvar-log", str(pasta_custom)]) == 1
+    assert "--salvar-logs-dir" in capsys.readouterr().err
+
+    assert cli_module.main(["--caso", "A", "--salvar-logs-dir", str(arquivo_md)]) == 1
+    assert "--salvar-log" in capsys.readouterr().err
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli_module.main(
+            ["--caso", "A", "--salvar-log", str(arquivo_md), "--salvar-logs-dir", str(pasta_custom)]
+        )
+    assert exc_info.value.code == 2
 
 
 def test_autocorrecao_com_replan_apos_valor_divergente_do_texto() -> None:
