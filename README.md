@@ -221,6 +221,7 @@ Injeta 1 `ErroTransitorio` simulado na primeira chamada a `consultar_plano_de_co
 
 - **Relatório oficial da entrega:** [docs/relatorio_v0.4.md](docs/relatorio_v0.4.md)
 - **Especificação técnica consolidada:** [docs/SPEC_v0.4.md](docs/SPEC_v0.4.md)
+- **Roadmap, ideias futuras e usabilidade (`v0.5+`):** [docs/ROADMAP.md](docs/ROADMAP.md)
 - **Logs reais de execução:** [docs/logs/google/](docs/logs/google/), [docs/logs/lmstudio/](docs/logs/lmstudio/) e [docs/logs/v0.4.1/](docs/logs/v0.4.1/)
 
 ---
